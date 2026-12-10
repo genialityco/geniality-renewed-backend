@@ -217,6 +217,9 @@ export class GenOnProgram extends Document {
   @Prop({ default: 15 }) default_activity_minutes: number;
   // Los enlaces de los mensajes y retos entran ya con la sesión iniciada
   @Prop({ default: false }) auto_login_links: boolean;
+  // Organizaciones con muchos cursos: cada persona recibe la secuencia (y el
+  // mensaje social semanal) solo de su curso más reciente (ver genon-focus)
+  @Prop({ default: false }) focus_latest_course: boolean;
   // % del grupo de control por segmento
   @Prop({ type: MongooseSchema.Types.Mixed, default: {} })
   holdout_percent: Partial<Record<GenOnSegment, number>>;

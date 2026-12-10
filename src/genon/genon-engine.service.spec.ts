@@ -889,3 +889,105 @@ describe('GenOnEngineService: dato social bajo en organizaciones de prueba', () 
     expect(findOne).not.toHaveBeenCalled();
   });
 });
+
+describe('GenOnEngineService: solo el curso más reciente', () => {
+  it('con la opción, el despacho solo toma inscripciones foco', async () => {
+    const { service, program, enrollmentModel } = setup();
+    program.focus_latest_course = true;
+    await service.runProgram(program, NOW);
+    expect(dispatchQuery(enrollmentModel)).toMatchObject({ focus: { $ne: false } });
+  });
+
+  it('sin la opción (programas de un curso) el despacho no filtra por foco', async () => {
+    const { service, program, enrollmentModel } = setup();
+    await service.runProgram(program, NOW);
+    expect(dispatchQuery(enrollmentModel)).not.toHaveProperty('focus');
+  });
+
+  function focusSetup(rows: Record<string, any>[]) {
+    const { service, program } = setup();
+    program.focus_latest_course = true;
+    const enrollmentModel = {
+      find: jest.fn(() => ({ select: () => ({ lean: () => exec(rows) }) })),
+      bulkWrite: jest.fn().mockResolvedValue({}),
+      updateMany: jest.fn(() => exec({ modifiedCount: 0 })),
+    };
+    (service as any).enrollmentModel = enrollmentModel;
+    const sets = () =>
+      new Map(
+        enrollmentModel.bulkWrite.mock.calls
+          .flatMap((c: any[]) => c[0])
+          .map((op: any) => [op.updateOne.filter._id, op.updateOne.update.$set]),
+      );
+    return { service, program, enrollmentModel, sets };
+  }
+
+  const base = {
+    user_id: 'u1',
+    segment: 'abandon',
+    segment_since: new Date('2026-06-01T17:30:00Z'),
+    last_step_key: null,
+    last_step_day: null,
+    slot: '12:30',
+    paused: false,
+    exited: false,
+  };
+
+  it('el curso abierto más recientemente gana el foco y su secuencia empieza hoy', async () => {
+    const { service, program, sets } = focusSetup([
+      { ...base, _id: 'old', event_id: 'ev1', enrolled_at: new Date('2026-06-01') },
+      { ...base, _id: 'new', event_id: 'ev2', enrolled_at: new Date('2026-10-20'), focus: false },
+    ]);
+
+    await service.refreshFocus(program, NOW);
+
+    const s = sets();
+    expect(s.get('old')).toEqual({ focus: false });
+    expect(s.get('new')).toMatchObject({ focus: true, segment_since: NOW, next_step_key: '1.1' });
+    // 1.1 sale en la franja de hoy (12:30 Bogotá, dentro del margen)
+    expect(localDate(s.get('new').next_step_at, 'America/Bogota')).toBe('2026-10-21');
+  });
+
+  it('si ya llevaba toques, sigue su secuencia sin reiniciarla', async () => {
+    const { service, program, sets } = focusSetup([
+      { ...base, _id: 'a', event_id: 'ev1', enrolled_at: new Date('2026-06-01') },
+      {
+        ...base,
+        _id: 'b',
+        event_id: 'ev2',
+        last_activity_at: new Date('2026-10-19'),
+        last_step_key: '1.1',
+        last_step_day: 0,
+        focus: false,
+      },
+    ]);
+
+    await service.refreshFocus(program, NOW);
+
+    const b = sets().get('b');
+    expect(b).toMatchObject({ focus: true, next_step_key: '1.2' });
+    expect(b).not.toHaveProperty('segment_since');
+  });
+
+  it('no escribe nada si el foco no cambió', async () => {
+    const { service, program, enrollmentModel } = focusSetup([
+      { ...base, _id: 'a', event_id: 'ev1', last_activity_at: new Date('2026-10-19') },
+      { ...base, _id: 'b', event_id: 'ev2', enrolled_at: new Date('2026-06-01'), focus: false },
+    ]);
+
+    expect(await service.refreshFocus(program, NOW)).toBe(0);
+    expect(enrollmentModel.bulkWrite).not.toHaveBeenCalled();
+  });
+
+  it('al apagar la opción, todas vuelven a ser foco', async () => {
+    const { service, program, enrollmentModel } = focusSetup([]);
+    program.focus_latest_course = false;
+
+    await service.refreshFocus(program, NOW);
+
+    expect(enrollmentModel.updateMany).toHaveBeenCalledWith(
+      { program_id: 'p1', focus: false },
+      { $set: { focus: true } },
+    );
+  });
+});

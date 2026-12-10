@@ -608,10 +608,11 @@ export class GenOnTriggersService {
       }
     }
 
-    // Comparación social semanal
+    // Comparación social semanal (con curso foco, solo la de ese curso)
     const weekday = new Date(`${data.today}T12:00:00Z`).getUTCDay();
     if (
       cfg.weekly_social.enabled &&
+      !(program.focus_latest_course && e.focus === false) &&
       weekday === cfg.weekly_social.weekday &&
       data.cohort.length >= (program.social_min || 0)
     ) {
@@ -1041,11 +1042,18 @@ export class GenOnTriggersService {
       );
       const shielded = new Set(shield.shielded);
       const state = streakState(days.keys(), [...bridged, ...shielded], today);
+      // Con curso foco, la lleva el foco si está activo
+      const notFocus = (e: GenOnEnrollment) =>
+        program.focus_latest_course && e.focus === false ? 1 : 0;
       const lead =
         mine
           .filter((e) => !e.exited && e.segment === 'active')
-          .sort((a, b) => created(a) - created(b) || String(a._id).localeCompare(String(b._id)))[0] ||
-        null;
+          .sort(
+            (a, b) =>
+              notFocus(a) - notFocus(b) ||
+              created(a) - created(b) ||
+              String(a._id).localeCompare(String(b._id)),
+          )[0] || null;
       out.set(userId, {
         state,
         days,

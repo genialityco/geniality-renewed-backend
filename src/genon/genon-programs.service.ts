@@ -32,6 +32,7 @@ const EDITABLE = [
   'social_min',
   'default_activity_minutes',
   'auto_login_links',
+  'focus_latest_course',
   'holdout_percent',
   'segments',
   'flows',
@@ -155,9 +156,15 @@ export class GenOnProgramsService {
       await this.assertNoOverlap(id, next.organization_ids, next.event_ids);
     }
     // Reglas o secuencias nuevas: se recalcula todo en la próxima ejecución
-    const resegment = ['segments', 'flows', 'event_ids', 'organization_ids', 'entry_event_id'].some(
-      (k) => k in changes,
-    );
+    // (al cambiar el curso foco, antes de despachar se elige el de cada persona)
+    const resegment = [
+      'segments',
+      'flows',
+      'event_ids',
+      'organization_ids',
+      'entry_event_id',
+      'focus_latest_course',
+    ].some((k) => k in changes);
     const goingLive = changes.mode === 'live' && program.mode !== 'live';
     // Lo que avanzó la simulación no se envió de verdad: al activar, las
     // secuencias empiezan de cero. Pero si el programa ya envió mensajes

@@ -57,6 +57,7 @@ import {
   zonedTime,
 } from './genon-schedule';
 import { segmentRecovery } from './genon-slot-results';
+import { focusIds } from './genon-focus';
 import {
   buildSendComponents,
   extractVariables,
@@ -265,7 +266,60 @@ export class GenOnEngineService {
       );
     }
     await this.reactivateOptedIn(program);
+    await this.refreshFocus(program, now);
     return { courses, counts };
+  }
+
+  /**
+   * Curso foco (programas con `focus_latest_course`): de las inscripciones
+   * de cada persona solo la de su curso más reciente queda con focus y se
+   * despacha; las demás siguen segmentadas (métricas, disparadores del
+   * curso) pero sin secuencia. La que gana el foco sin haber recibido aún
+   * ningún toque empieza su secuencia hoy; la que ya llevaba toques sigue
+   * desde donde iba. Sin la opción, todas son foco.
+   *
+   * `userIds`: solo estas personas (resegmentación parcial).
+   */
+  async refreshFocus(program: GenOnProgram, now: Date, userIds?: Iterable<string>) {
+    const programId = String(program._id);
+    const ids = userIds ? [...new Set(userIds)] : null;
+    if (ids && !ids.length) return 0;
+    if (!program.focus_latest_course) {
+      if (ids) return 0;
+      const res = await this.enrollmentModel
+        .updateMany({ program_id: programId, focus: false }, { $set: { focus: true } })
+        .exec();
+      return res?.modifiedCount || 0;
+    }
+    const rows = await this.enrollmentModel
+      .find({ program_id: programId, test: false, ...(ids ? { user_id: { $in: ids } } : {}) })
+      .select(
+        'user_id event_id segment segment_since last_step_key last_step_day slot paused exited without_course last_activity_at enrolled_at focus',
+      )
+      .lean()
+      .exec();
+    const focus = focusIds(rows as any[]);
+    const ops: any[] = [];
+    for (const r of rows as any[]) {
+      const want = focus.has(String(r._id));
+      if (want === (r.focus !== false)) continue;
+      const set: Record<string, any> = { focus: want };
+      if (want && !r.exited && !r.paused && r.slot && FLOW_SEGMENTS.includes(r.segment)) {
+        if (!r.last_step_key) set.segment_since = now;
+        Object.assign(
+          set,
+          this.schedule(program, { ...r, ...set }, r.slot, now, RESCHEDULE_GRACE_MS),
+        );
+      }
+      ops.push({ updateOne: { filter: { _id: r._id }, update: { $set: set } } });
+    }
+    await this.bulkWrite(ops);
+    return ops.length;
+  }
+
+  /** Filtro de las inscripciones cuya secuencia se despacha. */
+  focusFilter(program: GenOnProgram): Record<string, any> {
+    return program.focus_latest_course ? { focus: { $ne: false } } : {};
   }
 
   private async segmentEvent(
@@ -864,6 +918,7 @@ export class GenOnEngineService {
         paused: false,
         segment: { $in: FLOW_SEGMENTS },
         next_step_at: ahead ? { $ne: null } : { $ne: null, $lte: until },
+        ...this.focusFilter(program),
       })
       .sort({ next_step_at: 1 })
       .limit(budget)
@@ -959,6 +1014,10 @@ export class GenOnEngineService {
         outcomes.push(
           this.outcome(e, e.next_step_key, 'skipped', 'no es miembro de la organización'),
         );
+      } else if (program.focus_latest_course && f.focus === false) {
+        outcomes.push(
+          this.outcome(e, e.next_step_key, 'skipped', 'otro curso es ahora el más reciente'),
+        );
       } else if (f.segment === e.segment) {
         still.push(f);
       } else {
@@ -983,6 +1042,8 @@ export class GenOnEngineService {
       { projection: { name: 1, organizer_id: 1 } },
     );
     if (event) await this.segmentEvent(program, event as any, now, userIds);
+    // Avanzar o abrir un curso puede volverlo el más reciente
+    await this.refreshFocus(program, now, userIds);
   }
 
   async loadCourseCache(
@@ -1610,6 +1671,7 @@ export class GenOnEngineService {
           last_activity_at: r.last_activity_at,
           holdout: r.holdout,
           without_course: r.without_course || false,
+          focus: r.focus !== false,
           slot: r.slot,
           last_step_key: r.last_step_key,
           next_step_key: r.next_step_key,

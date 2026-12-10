@@ -80,6 +80,7 @@ export class GenOnCron implements OnModuleInit {
         paused: false,
         holdout: false,
         next_step_at: { $ne: null },
+        ...(program.focus_latest_course ? { focus: { $ne: false } } : {}),
       })
       .sort({ next_step_at: 1 })
       .select('next_step_at next_step_key')

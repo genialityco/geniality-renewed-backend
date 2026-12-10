@@ -92,6 +92,9 @@ export class GenOnEnrollment extends Document {
   // Miembro que aún no abre ningún curso del programa: está en el curso de
   // entrada y enrolled_at es su llegada a la organización
   @Prop({ default: false }) without_course: boolean;
+  // Con focus_latest_course: false si no es su curso más reciente (su
+  // secuencia no se despacha); true o ausente, sí
+  @Prop({ default: true }) focus: boolean;
 
   // Conversación
   // Últimos 10 dígitos del teléfono al que se escribió: así se reconoce su
